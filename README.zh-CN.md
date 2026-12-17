@@ -1,7 +1,9 @@
 # AbForge · 腹肌养成教练
 
 > 一个可以自己部署的「腹肌养成」全流程应用：8 周周期计划、视频/火柴人陪练、摄像头实时动作矫正与打分、打卡数据与徽章。
-> 纯本地运行，摄像头画面只在浏览器里做姿态识别，不上传服务器。
+> 多用户账号：任何人注册登录后都有自己独立的计划、记录和统计；摄像头画面只在浏览器里做姿态识别，不上传服务器。
+
+**在线体验：** <https://abs.51pwn.com/> —— 免费注册一个账号即可开始自己的 8 周计划。
 
 [English](./README.md) · [MIT License](./LICENSE)
 
@@ -17,7 +19,9 @@
 | 📷 摄像头矫正 | 浏览器本地 MediaPipe Pose 识别 33 个关键点，实时画骨架、数次数 / 计时，按关节角度判定动作规范，**每一下都打分（满分 100）**，走形当场提示并语音纠正 |
 | 📊 数据 | 连续打卡、热力图、规范分趋势、周容量、动作能力榜、体重/腰围曲线、12 枚徽章、历史记录 |
 | 🌐 中英双语 | 右上角 `EN / 中` 一键切换：界面、动作库、打分提示、语音口令、计划、周期复盘、徽章全部双语；首访按浏览器语言自动选择并记住偏好 |
-| 🗄 单机 SQLite | 零配置，数据存在 Docker volume `abforge-data` |
+| 👤 账号与数据隔离 | 用户名 + 密码注册 / 登录（PBKDF2-SHA256 哈希）；每个用户的计划、训练记录、围度、统计按 `user_id` 完全隔离；支持改密、退出，30 天有效期的 Bearer token |
+| 📌 头尾固定 | 顶栏与页脚始终可见；页脚是 `site-links/links.json` 统一生成的公共链接栏（全站链接只维护一处） |
+| 🗄 自带 SQLite | 零配置，数据存在 Docker volume `abforge-data` |
 
 | 计划页 | 陪练 | 摄像头矫正 | 数据 |
 | --- | --- | --- | --- |
@@ -34,7 +38,7 @@ bash scripts/fetch-assets.sh
 # 2) 构建并启动
 docker compose up -d --build
 
-# 3) 打开
+# 3) 打开（首次进入是登录 / 注册页，注册一个账号即可开始）
 open http://127.0.0.1:8788
 ```
 
@@ -52,8 +56,19 @@ bash scripts/fetch-assets.sh
 ABFORGE_DB=./data/abforge.db uvicorn app.main:app --port 8788
 ```
 
+## 账号与隐私
+
+- 首次打开是**登录 / 注册**页：用户名 3~32 位（字母、数字、`_ . -`），密码至少 6 位。未登录时任何计划、记录都读写不了。
+- 登录成功后服务端颁发随机 Bearer token（30 天有效），浏览器存在 `localStorage`（`abforge_token`），之后每个请求都带 `Authorization: Bearer <token>`；遇到 `401` 会自动清掉 token 回到登录页。
+- 密码只保存加盐的 PBKDF2-HMAC-SHA256 哈希（20 万次迭代）。退出登录会吊销当前 token；修改密码会吊销该账号其它设备上的登录。
+- 登录失败有节流：同一「用户名 + IP」10 分钟内失败 12 次会被暂时拒绝（HTTP 429）。
+- 数据模型：`profiles` / `programs` / `sessions` / `measurements` 都带 `user_id`，所有查询都按当前登录用户过滤，账号之间互相看不到数据。
+- 从旧版单用户升级：启动时会把没有 `user_id` 列的旧表改名为 `*_legacy` 并新建多用户空表，升级后重新注册账号即可。
+- 公网部署请务必放在 HTTPS 后面（如 Cloudflare Tunnel）：摄像头需要安全上下文，远程访问必须 `https://`。
+
 ## 怎么用
 
+0. **登录 / 注册** → 进入「今日」，账号是全新的空数据。
 1. **计划** → 选难度、每周天数、开始日期 → 生成 8 周计划。
 2. **今日** → 看今天是不是训练日；训练日可直接进入「陪练」或「摄像头跟练」。
 3. **陪练**（没有摄像头 / 不想开摄像头）：跟着动画节奏做，语音会报「卷腹，第 1 组，15 次，开始」，做完自动进入组间休息。
@@ -129,7 +144,8 @@ abforge/
 │   ├── plans.py            # 8 周周期计划生成、日程展开、周期复盘
 │   ├── scoring.py          # 等级、得分汇总、连续打卡、徽章
 │   ├── i18n.py             # 语言归一化与中英二选一工具（zh 默认 / en）
-│   └── db.py               # SQLite 存取
+│   ├── auth.py             # 密码哈希（PBKDF2）、用户名规则、登录失败限流
+│   └── db.py               # SQLite 存取，所有查询按 user_id 隔离
 ├── static/                 # 原生 ES Module 前端（无构建步骤）
 │   ├── index.html
 │   ├── css/app.css
@@ -138,7 +154,9 @@ abforge/
 │   ├── js/figure.js        # 火柴人示范动画
 │   ├── js/voice.js         # 语音口令（speechSynthesis）+ 节拍音（WebAudio）
 │   ├── js/util.js          # 图表、格式化工具
-│   └── js/views/           # today / plan / coach / camera / data
+│   ├── js/api.js           # fetch 封装：X-Lang + Bearer token，401 处理
+│   ├── js/footer.js        # 公共页脚（由 site-links/links.json 生成，勿手改）
+│   └── js/views/           # auth（登录/注册）/ today / plan / coach / camera / data / account
 ├── tests/
 │   ├── test_core.py        # 计划、复盘、打分单元测试（pytest）
 │   ├── test_api.py         # 接口测试（fastapi TestClient）
@@ -151,10 +169,17 @@ abforge/
 
 ## 接口一览
 
+除 `/api/health`、`/api/meta` 和两个登录入口外，所有 `/api/*` 接口都需要 `Authorization: Bearer <token>`，否则返回 `401`（错误文案同样跟随 `X-Lang`）。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/health` | 健康检查 |
-| GET | `/api/meta` | 动作库、难度、打分说明等前端元数据（按 `X-Lang` / `?lang=` 本地化） |
+| GET | `/api/health` | 健康检查（公开） |
+| GET | `/api/meta` | 动作库、难度、打分说明等前端元数据（公开，按 `X-Lang` / `?lang=` 本地化） |
+| POST | `/api/auth/register` | 注册账号 → `{token, user}` |
+| POST | `/api/auth/login` | 登录 → `{token, user}`（失败过多会 429） |
+| GET | `/api/auth/me` | 当前用户 + 训练档案 |
+| POST | `/api/auth/logout` | 退出登录（吊销当前 token） |
+| POST | `/api/auth/password` | 修改密码（吊销其它 token） |
 | GET / PUT | `/api/profile` | 昵称、体重、腰围、目标 |
 | POST | `/api/plan/generate` | 生成 8 周计划（会替换当前计划） |
 | GET | `/api/plan/active` | 当前计划 + 全部日程 + 周期复盘记录 |
@@ -176,6 +201,13 @@ node --test tests/analyzers.test.mjs tests/i18n.test.mjs
 ```
 
 - `tests/i18n.test.mjs` 会扫描所有前端源码里的 `t('…')` 调用和 `index.html` 的 `data-i18n` 属性，校验每个中文 key 都有英文翻译、占位符 `{0}` 序号一一对应，并验证 `t()` 的取值逻辑。
+- `pytest`（28 项）覆盖：注册 / 登录 / 退出 / 改密 / 登录节流 / 旧库迁移、多用户数据隔离、中英双语（中文默认不变，英文校验 `/api/meta`、计划生成、打卡、历史、统计、徽章与错误信息），以及计划与复盘本地化的单元测试。
+
+固定页脚 `static/js/footer.js` 是生成物，不要手改。要增删全站链接，改 `../site-links/links.json` 后执行：
+
+```bash
+python3 ../site-links/sync.py --only abforge
+```
 
 改完 `static/` 想立刻在运行中的容器里看效果（仅调试用，正式发布请重新 `docker compose up -d --build`）：
 

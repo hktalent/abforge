@@ -1,7 +1,9 @@
 # AbForge · Abs Coach
 
 > A self-hostable, end-to-end "build your abs" app: an 8-week periodized plan, follow-along coaching, real-time camera form correction with per-rep scoring, streaks, stats and badges.
-> Runs entirely on your own machine — camera frames are processed in the browser with MediaPipe Pose and never uploaded.
+> Multi-user with accounts: anyone can sign up and gets their own private plan, logs and stats. Camera frames are processed in the browser with MediaPipe Pose and never uploaded.
+
+**Live demo:** <https://abs.51pwn.com/> — register a free account and start your own 8-week plan.
 
 [中文](./README.zh-CN.md) · [MIT License](./LICENSE)
 
@@ -17,7 +19,9 @@
 | 📷 Camera form check | In-browser MediaPipe Pose (33 landmarks): live skeleton overlay, automatic rep / hold counting, joint-angle based form checks, **every rep scored out of 100**, instant visual + spoken correction |
 | 📊 Data | Streaks, 12-week heatmap, form-score trend, weekly volume, per-exercise leaderboard, weight / waist curves, 12 badges, history |
 | 🌐 English / 中文 | One-tap `EN / 中` switch in the top bar: UI, exercise library, form cues, voice prompts, plan, weekly reviews and badges are all bilingual; first visit follows the browser language and the choice is remembered |
-| 🗄 Single-user SQLite | Zero config; data lives in the Docker volume `abforge-data` |
+| 👤 Accounts & private data | Sign up / sign in with username + password (PBKDF2-SHA256). Every user has their own plan, sessions, measurements and stats — fully isolated by `user_id`. Change password, sign out, 30-day bearer tokens |
+| 📌 Always-visible chrome | Fixed header and fixed footer; the footer is the shared site-wide links bar generated from `site-links/links.json` (one place to maintain links across all my sites) |
+| 🗄 Self-contained SQLite | Zero config; data lives in the Docker volume `abforge-data` |
 
 | Plan | Coach | Camera | Data |
 | --- | --- | --- | --- |
@@ -34,7 +38,7 @@ bash scripts/fetch-assets.sh
 # 2) Build and start
 docker compose up -d --build
 
-# 3) Open
+# 3) Open, then sign up an account (first visit shows the login / sign-up page)
 open http://127.0.0.1:8788
 ```
 
@@ -52,8 +56,19 @@ bash scripts/fetch-assets.sh
 ABFORGE_DB=./data/abforge.db uvicorn app.main:app --port 8788
 ```
 
+## Accounts & privacy
+
+- **Sign up** on the first screen (username 3–32 chars: letters, digits, `_ . -`; password ≥ 6 chars). Sign-in is required before any plan or log can be read or written.
+- The server issues a random bearer token (30 days). The browser keeps it in `localStorage` (`abforge_token`) and sends `Authorization: Bearer <token>` on every request; any `401` drops you back to the sign-in screen.
+- Passwords are stored only as salted PBKDF2-HMAC-SHA256 hashes (200 000 iterations). Signing out revokes the current token; changing the password revokes all other sessions of that account.
+- Failed logins are throttled (12 failures per username+IP within 10 minutes → HTTP 429).
+- Data model: `profiles`, `programs`, `sessions`, `measurements` all carry `user_id`; every query filters by the authenticated user, so accounts cannot see each other's data.
+- Upgrading from the earlier single-user build: old tables (no `user_id` column) are renamed to `*_legacy` on startup and a clean multi-user schema is created — register a new account after upgrading.
+- Public deployment: put the app behind HTTPS (e.g. a Cloudflare Tunnel). Camera access requires a secure context, so `https://` is mandatory for remote users.
+
 ## How to use
 
+0. **Sign in / sign up** → you land on Today with your own empty account.
 1. **Plan** → pick level, sessions per week, start date → generate the 8-week plan.
 2. **Today** → see whether today is a training day; jump straight into the coach or the camera.
 3. **Coach** (no camera): follow the animated tempo and voice prompts; rest between sets is automatic. No form scoring here.
@@ -128,7 +143,8 @@ abforge/
 │   ├── plans.py            # 8-week schedule builder + weekly review
 │   ├── scoring.py          # grades, aggregation, streaks, badges
 │   ├── i18n.py             # language normalisation helpers (zh default / en)
-│   └── db.py               # SQLite access
+│   ├── auth.py             # password hashing (PBKDF2), username rules, login throttle
+│   └── db.py               # SQLite access, all queries scoped by user_id
 ├── static/                 # vanilla ES module frontend (no build step)
 │   ├── index.html
 │   ├── css/app.css
@@ -136,8 +152,10 @@ abforge/
 │   ├── js/analyzers.js     # rep / alternating / hold analyzers + scoring (shared with Node tests)
 │   ├── js/figure.js        # stick-figure demo animation
 │   ├── js/voice.js         # speech cues (speechSynthesis) + beeps (WebAudio)
+│   ├── js/api.js           # fetch wrapper: X-Lang + Bearer token, 401 handling
+│   ├── js/footer.js        # generated shared footer (from site-links/links.json)
 │   ├── js/util.js          # charts and helpers
-│   └── js/views/           # today / plan / coach / camera / data
+│   └── js/views/           # auth (sign in/up) / today / plan / coach / camera / data / account
 ├── tests/
 │   ├── test_core.py        # plan, review, scoring unit tests (pytest)
 │   ├── test_api.py         # API tests (fastapi TestClient)
@@ -150,10 +168,17 @@ abforge/
 
 ## API
 
+All `/api/*` endpoints except `/api/health`, `/api/meta` and the two auth entry points require `Authorization: Bearer <token>` (otherwise `401`; error messages follow `X-Lang`).
+
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/health` | health check |
-| GET | `/api/meta` | exercise library, levels, scoring metadata |
+| GET | `/api/health` | health check (public) |
+| GET | `/api/meta` | exercise library, levels, scoring metadata (public) |
+| POST | `/api/auth/register` | create an account → `{token, user}` |
+| POST | `/api/auth/login` | sign in → `{token, user}` (throttled) |
+| GET | `/api/auth/me` | current user + training profile |
+| POST | `/api/auth/logout` | revoke the current token |
+| POST | `/api/auth/password` | change password (revokes other tokens) |
 | GET / PUT | `/api/profile` | nickname, weight, waist, goal |
 | POST | `/api/plan/generate` | generate a new 8-week plan (replaces the active one) |
 | GET | `/api/plan/active` | active plan + full schedule + review history |
@@ -175,7 +200,13 @@ node --test tests/analyzers.test.mjs tests/i18n.test.mjs
 ```
 
 - `tests/i18n.test.mjs` scans every `t('…')` call in the frontend sources and every `data-i18n` attribute in `index.html`, then asserts that each Chinese key has an English translation and that `{0}` placeholders match one-to-one.
-- `pytest` covers both languages: Chinese output stays unchanged, English output is checked for `/api/meta`, plan generation, save/check-in, sessions, stats, badges and error messages, plus unit tests for schedule/review localization.
+- `pytest` (28 tests) covers auth (register / login / logout / password change / throttling / legacy DB migration), per-user data isolation, both languages (Chinese output stays unchanged, English output is checked for `/api/meta`, plan generation, check-in, sessions, stats, badges and error messages), plus unit tests for schedule/review localization.
+
+The fixed footer (`static/js/footer.js`) is generated — do not edit it by hand. To add or rename a site link, edit `../site-links/links.json` and run:
+
+```bash
+python3 ../site-links/sync.py --only abforge
+```
 
 Hot-patch `static/` into a running container while developing (debug only; rebuild for release):
 

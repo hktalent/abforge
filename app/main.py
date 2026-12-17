@@ -1,23 +1,25 @@
 # -*- coding: utf-8 -*-
 """AbForge · 腹肌养成教练 — FastAPI 后端。
 
-全部接口只面向本机单用户使用，不提供账号与鉴权；请通过 127.0.0.1 访问。
+多用户：每个人注册 / 登录后拥有自己的计划、训练记录、围度与统计，数据按 user_id 隔离。
+鉴权：`Authorization: Bearer <token>`（token 由 /api/auth/register 或 /api/auth/login 颁发）。
+公开接口：/api/health、/api/meta、/api/auth/register、/api/auth/login。
 """
-import os
 from datetime import date, timedelta
 from pathlib import Path
 
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import auth as authlib
 from . import db, i18n, plans, scoring
 from .exercises import EXERCISE_MAP, exercise_text, public_catalog
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="AbForge", version="1.0.0")
+app = FastAPI(title="AbForge", version="2.0.0")
 
 
 @app.on_event("startup")
@@ -38,6 +40,88 @@ def _err(status, lang, zh, en):
     return HTTPException(status, i18n.tr(lang, zh, en))
 
 
+def get_auth(authorization: str = Header(default=""), lang: str = Depends(get_lang)):
+    """解析 Bearer token → {"user": {...}, "token": str}；无效则 401。"""
+    token = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    user = db.get_user_by_token(token) if token else None
+    if not user:
+        raise _err(401, lang, "请先登录", "Please sign in first")
+    return {"user": user, "token": token}
+
+
+# ---------------------------------------------------------------- 账号
+
+def _client_key(request: Request, username):
+    ip = request.client.host if request.client else ""
+    return "%s|%s" % (username.strip().lower(), ip)
+
+
+@app.post("/api/auth/register")
+def auth_register(request: Request, payload: dict = Body(...), lang: str = Depends(get_lang)):
+    username = payload.get("username")
+    password = payload.get("password")
+    display_name = (payload.get("display_name") or "").strip()
+    if not authlib.valid_username(username):
+        raise _err(400, lang, "用户名需为 3~32 位字母、数字、下划线、点或连字符",
+                   "Username must be 3-32 characters: letters, digits, underscore, dot or hyphen")
+    if not authlib.valid_password(password):
+        raise _err(400, lang, "密码长度需为 6~128 位", "Password must be 6-128 characters")
+    if len(display_name) > 32:
+        display_name = display_name[:32]
+    try:
+        user = db.create_user(username, authlib.hash_password(password), display_name)
+    except ValueError:
+        raise _err(409, lang, "用户名已被注册", "Username is already taken")
+    token = db.create_token(user["id"])
+    return {"token": token, "user": user}
+
+
+@app.post("/api/auth/login")
+def auth_login(request: Request, payload: dict = Body(...), lang: str = Depends(get_lang)):
+    username = str(payload.get("username") or "")
+    password = str(payload.get("password") or "")
+    key = _client_key(request, username)
+    if authlib.login_blocked(key):
+        raise _err(429, lang, "尝试次数过多，请稍后再试", "Too many attempts, please try again later")
+    row = db.get_user_by_username(username) if username.strip() else None
+    if not row or not authlib.verify_password(password, row["password_hash"]):
+        authlib.note_login_fail(key)
+        raise _err(401, lang, "用户名或密码错误", "Invalid username or password")
+    authlib.clear_login_fails(key)
+    token = db.create_token(row["id"])
+    return {"token": token, "user": {"id": row["id"], "username": row["username"],
+                                     "display_name": row["display_name"], "created_at": row["created_at"]}}
+
+
+@app.get("/api/auth/me")
+def auth_me(auth: dict = Depends(get_auth)):
+    return {"user": auth["user"], "profile": db.get_profile(auth["user"]["id"])}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(auth: dict = Depends(get_auth)):
+    db.delete_token(auth["token"])
+    return {"ok": True}
+
+
+@app.post("/api/auth/password")
+def auth_password(payload: dict = Body(...), auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    uid = auth["user"]["id"]
+    old = str(payload.get("old_password") or "")
+    new = payload.get("new_password")
+    if not authlib.verify_password(old, db.get_password_hash(uid) or ""):
+        raise _err(400, lang, "原密码不正确", "Current password is incorrect")
+    if not authlib.valid_password(new):
+        raise _err(400, lang, "密码长度需为 6~128 位", "Password must be 6-128 characters")
+    db.set_password_hash(uid, authlib.hash_password(new))
+    db.delete_user_tokens(uid, keep=auth["token"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- 内部工具
+
 def _session_for_plan(sessions):
     """把 sessions 列表转成 plans.attach_status / review 需要的轻量结构。"""
     return [{
@@ -46,12 +130,12 @@ def _session_for_plan(sessions):
     } for s in sessions]
 
 
-def _active_payload(lang="zh"):
-    prog = db.get_active_program()
+def _active_payload(uid, lang="zh"):
+    prog = db.get_active_program(uid)
     if not prog:
         return {"program": None}
     spec = prog["spec"]
-    sessions = db.list_sessions()
+    sessions = db.list_sessions(uid)
     today = _today().isoformat()
     days = plans.build_schedule(spec, lang)
     plans.attach_status(days, sessions, today)
@@ -102,13 +186,14 @@ def meta(lang: str = Depends(get_lang)):
 
 
 @app.get("/api/profile")
-def get_profile():
-    return db.get_profile()
+def get_profile(auth: dict = Depends(get_auth)):
+    return db.get_profile(auth["user"]["id"])
 
 
 @app.put("/api/profile")
-def put_profile(payload: dict = Body(...), lang: str = Depends(get_lang)):
-    p = db.get_profile()
+def put_profile(payload: dict = Body(...), auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    uid = auth["user"]["id"]
+    p = db.get_profile(uid)
     level = payload.get("level", p["level"])
     dpw = payload.get("days_per_week", p["days_per_week"])
     if level not in plans.LEVELS:
@@ -119,17 +204,26 @@ def put_profile(payload: dict = Body(...), lang: str = Depends(get_lang)):
         raise _err(400, lang, "days_per_week 必须是 3~5 的整数", "days_per_week must be an integer between 3 and 5")
     if dpw not in (3, 4, 5):
         raise _err(400, lang, "days_per_week 必须是 3~5 的整数", "days_per_week must be an integer between 3 and 5")
-    return db.update_profile(name=payload.get("name"), level=level, days_per_week=dpw,
+    return db.update_profile(uid, name=payload.get("name"), level=level, days_per_week=dpw,
                              height_cm=payload.get("height_cm"))
 
 
 # ---------------------------------------------------------------- 计划
 
 @app.post("/api/plan/generate")
-def plan_generate(payload: dict = Body(default={}), lang: str = Depends(get_lang)):
-    p = db.get_profile()
+def plan_generate(payload: dict = Body(default={}), auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    uid = auth["user"]["id"]
+    p = db.get_profile(uid)
     level = payload.get("level") or p["level"]
     dpw = payload.get("days_per_week") or p["days_per_week"]
+    if level not in plans.LEVELS:
+        raise _err(400, lang, "level 只能是 beginner / intermediate / advanced", "level must be beginner / intermediate / advanced")
+    try:
+        dpw = int(dpw)
+    except (TypeError, ValueError):
+        dpw = 0
+    if dpw not in (3, 4, 5):
+        raise _err(400, lang, "days_per_week 必须是 3~5 的整数", "days_per_week must be an integer between 3 and 5")
     start = payload.get("start_date")
     if start:
         try:
@@ -139,27 +233,28 @@ def plan_generate(payload: dict = Body(default={}), lang: str = Depends(get_lang
     else:
         start_d = _today()
     spec = plans.new_spec(level, dpw, start_d)
-    db.save_program(spec)
-    db.update_profile(level=spec["level"], days_per_week=spec["days_per_week"])
-    return _active_payload(lang)
+    db.save_program(uid, spec)
+    db.update_profile(uid, level=spec["level"], days_per_week=spec["days_per_week"])
+    return _active_payload(uid, lang)
 
 
 @app.get("/api/plan/active")
-def plan_active(lang: str = Depends(get_lang)):
-    return _active_payload(lang)
+def plan_active(auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    return _active_payload(auth["user"]["id"], lang)
 
 
 @app.post("/api/plan/adapt")
-def plan_adapt(lang: str = Depends(get_lang)):
-    prog = db.get_active_program()
+def plan_adapt(auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    uid = auth["user"]["id"]
+    prog = db.get_active_program(uid)
     if not prog:
         raise _err(404, lang, "还没有计划，先生成一个 8 周计划", "No plan yet - generate an 8-week plan first")
     spec = prog["spec"]
-    sessions = _session_for_plan(db.list_sessions())
+    sessions = _session_for_plan(db.list_sessions(uid))
     new = plans.review_elapsed_weeks(spec, sessions, _today())
     if new:
-        db.update_program_spec(prog["id"], spec)
-    payload = _active_payload(lang)
+        db.update_program_spec(uid, prog["id"], spec)
+    payload = _active_payload(uid, lang)
     payload["new_reviews"] = [plans.localize_review(r, lang) for r in new]
     return payload
 
@@ -167,9 +262,10 @@ def plan_adapt(lang: str = Depends(get_lang)):
 # ---------------------------------------------------------------- 今日
 
 @app.get("/api/today")
-def today_view(lang: str = Depends(get_lang)):
-    payload = _active_payload(lang)
-    sessions = db.list_sessions()
+def today_view(auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    uid = auth["user"]["id"]
+    payload = _active_payload(uid, lang)
+    sessions = db.list_sessions(uid)
     completed_dates = [s["date"] for s in sessions if s["completed"]]
     today = _today().isoformat()
     today_sessions = [s for s in sessions if s["date"] == today]
@@ -195,7 +291,8 @@ def today_view(lang: str = Depends(get_lang)):
 # ---------------------------------------------------------------- 训练记录
 
 @app.post("/api/sessions")
-def post_session(payload: dict = Body(...), lang: str = Depends(get_lang)):
+def post_session(payload: dict = Body(...), auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    uid = auth["user"]["id"]
     raw_items = payload.get("items")
     if not isinstance(raw_items, list) or not raw_items:
         raise _err(400, lang, "items 不能为空", "items must not be empty")
@@ -224,7 +321,7 @@ def post_session(payload: dict = Body(...), lang: str = Depends(get_lang)):
     # 完成度：默认看今天计划日的动作是否都练到了
     completed = payload.get("completed")
     if completed is None:
-        prog_payload = _active_payload()
+        prog_payload = _active_payload(uid)
         day = prog_payload.get("today_day") or {}
         need = [i["exercise_id"] for i in (day.get("items") or [])]
         have = {i["exercise_id"] for i in items}
@@ -241,19 +338,19 @@ def post_session(payload: dict = Body(...), lang: str = Depends(get_lang)):
     reps = scoring.total_reps(items)
     hold = scoring.total_hold_sec(items)
     source = payload.get("source") or "manual"
-    sid = db.insert_session(date_str, source, payload.get("plan_day"), completed,
+    sid = db.insert_session(uid, date_str, source, payload.get("plan_day"), completed,
                             payload.get("duration_sec") or 0, score, reps, hold, items)
 
     # 训练保存后顺手做一次周期复盘（只复盘已经过完的周）
     new_reviews = []
-    prog = db.get_active_program()
+    prog = db.get_active_program(uid)
     if prog:
         spec = prog["spec"]
-        new_reviews = plans.review_elapsed_weeks(spec, _session_for_plan(db.list_sessions()), _today())
+        new_reviews = plans.review_elapsed_weeks(spec, _session_for_plan(db.list_sessions(uid)), _today())
         if new_reviews:
-            db.update_program_spec(prog["id"], spec)
+            db.update_program_spec(uid, prog["id"], spec)
 
-    stats = _stats(lang)
+    stats = _stats(uid, lang)
     prev_badges = set((payload.get("known_badges") or []))
     unlocked_now = sorted([b for b in stats["unlocked_badge_ids"] if b not in prev_badges])
     return {
@@ -267,14 +364,15 @@ def post_session(payload: dict = Body(...), lang: str = Depends(get_lang)):
 
 
 @app.get("/api/sessions")
-def get_sessions(limit: int = Query(default=30, ge=1, le=200), lang: str = Depends(get_lang)):
-    return {"sessions": [_localize_session(s, lang) for s in db.list_sessions(limit=limit)]}
+def get_sessions(limit: int = Query(default=30, ge=1, le=200), auth: dict = Depends(get_auth),
+                 lang: str = Depends(get_lang)):
+    return {"sessions": [_localize_session(s, lang) for s in db.list_sessions(auth["user"]["id"], limit=limit)]}
 
 
 # ---------------------------------------------------------------- 统计
 
-def _stats(lang="zh"):
-    sessions = db.list_sessions()
+def _stats(uid, lang="zh"):
+    sessions = db.list_sessions(uid)
     completed = [s for s in sessions if s["completed"]]
     completed_dates = [s["date"] for s in completed]
     today = _today()
@@ -342,7 +440,7 @@ def _stats(lang="zh"):
 
     # 本周期的整周全勤次数
     full_weeks = 0
-    prog = db.get_active_program()
+    prog = db.get_active_program(uid)
     if prog:
         spec = prog["spec"]
         days = plans.build_schedule(spec)
@@ -352,7 +450,7 @@ def _stats(lang="zh"):
                 full_weeks += 1
 
     recent_scores = [s["score"] for s in sorted(completed, key=lambda x: x["date"])[-7:] if s["score"] is not None]
-    measurements = db.list_measurements()
+    measurements = db.list_measurements(uid)
     stats = {
         "streak": scoring.calc_streak(completed_dates, today),
         "longest_streak": scoring.longest_streak(completed_dates),
@@ -377,19 +475,19 @@ def _stats(lang="zh"):
 
 
 @app.get("/api/stats")
-def get_stats(lang: str = Depends(get_lang)):
-    return _stats(lang)
+def get_stats(auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    return _stats(auth["user"]["id"], lang)
 
 
 # ---------------------------------------------------------------- 围度/体重
 
 @app.get("/api/measurements")
-def get_measurements():
-    return {"measurements": db.list_measurements()}
+def get_measurements(auth: dict = Depends(get_auth)):
+    return {"measurements": db.list_measurements(auth["user"]["id"])}
 
 
 @app.post("/api/measurements")
-def post_measurement(payload: dict = Body(...), lang: str = Depends(get_lang)):
+def post_measurement(payload: dict = Body(...), auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
     d = payload.get("date") or _today().isoformat()
     try:
         date.fromisoformat(d)
@@ -404,7 +502,7 @@ def post_measurement(payload: dict = Body(...), lang: str = Depends(get_lang)):
         raise _err(400, lang, "weight_kg / waist_cm 必须是数字", "weight_kg / waist_cm must be numbers")
     if w is None and wa is None:
         raise _err(400, lang, "体重和腰围至少填一项", "Enter at least weight or waist")
-    return db.upsert_measurement(d, w, wa, payload.get("note"))
+    return db.upsert_measurement(auth["user"]["id"], d, w, wa, payload.get("note"))
 
 
 # ---------------------------------------------------------------- 静态页面

@@ -16,7 +16,8 @@
     <div class="top-right">
       <button class="icon-btn" id="langBtn" title="切换语言 / Switch language">EN</button>
       <button class="icon-btn" id="voiceBtn" title="语音提示开关" data-i18n-title="语音提示开关">🔊</button>
-      <a class="streak-chip" href="#/data">🔥 <b id="streakNum">0</b> <span data-i18n="天">天</span></a>
+      <a class="streak-chip" id="streakChip" href="#/data" title="连续打卡"><span>🔥</span> <b id="streakNum">0</b> <span data-i18n="天">天</span></a>
+      <a class="user-chip" id="userBtn" href="#/account" title="账号"><span class="user-ico">👤</span><span id="userName"></span></a>
     </div>
   </header>
 
@@ -31,6 +32,7 @@
   </nav>
 
   <div id="toast" class="toast"></div>
+  <script src="/static/js/footer.js?v=20261127b" defer></script>
   <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>
