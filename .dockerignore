@@ -1,7 +1,7 @@
 .git
 .gitignore
 README.md
-README.en.md
+README.zh-CN.md
 data
 scripts
 node_modules
