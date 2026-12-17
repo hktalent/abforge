@@ -127,6 +127,7 @@ abforge/
 │   ├── exercises.py        # exercise library + camera analyzer thresholds
 │   ├── plans.py            # 8-week schedule builder + weekly review
 │   ├── scoring.py          # grades, aggregation, streaks, badges
+│   ├── i18n.py             # language normalisation helpers (zh default / en)
 │   └── db.py               # SQLite access
 ├── static/                 # vanilla ES module frontend (no build step)
 │   ├── index.html

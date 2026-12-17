@@ -128,6 +128,7 @@ abforge/
 │   ├── exercises.py        # 动作库 + 摄像头判定阈值
 │   ├── plans.py            # 8 周周期计划生成、日程展开、周期复盘
 │   ├── scoring.py          # 等级、得分汇总、连续打卡、徽章
+│   ├── i18n.py             # 语言归一化与中英二选一工具（zh 默认 / en）
 │   └── db.py               # SQLite 存取
 ├── static/                 # 原生 ES Module 前端（无构建步骤）
 │   ├── index.html
