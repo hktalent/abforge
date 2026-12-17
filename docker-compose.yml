@@ -1,0 +1,16 @@
+services:
+  abforge:
+    build: .
+    image: abforge:latest
+    container_name: abforge
+    ports:
+      - "127.0.0.1:8788:8788"
+    volumes:
+      - abforge-data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      - ABFORGE_DB=/data/abforge.db
+    restart: unless-stopped
+
+volumes:
+  abforge-data:

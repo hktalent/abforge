@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f14">
+  <title>AbForge · 腹肌养成教练</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/today">
+      <span class="logo">▲</span>
+      <span class="brand-text">AbForge<small>腹肌养成教练</small></span>
+    </a>
+    <div class="top-right">
+      <button class="icon-btn" id="voiceBtn" title="语音提示开关">🔊</button>
+      <a class="streak-chip" href="#/data">🔥 <b id="streakNum">0</b> 天</a>
+    </div>
+  </header>
+
+  <main id="view" class="view"></main>
+
+  <nav class="tabbar" id="tabbar">
+    <a href="#/today" data-tab="today"><i>🏠</i><span>今日</span></a>
+    <a href="#/plan" data-tab="plan"><i>📅</i><span>计划</span></a>
+    <a href="#/coach" data-tab="coach"><i>🧑‍🏫</i><span>陪练</span></a>
+    <a href="#/camera" data-tab="camera"><i>📷</i><span>摄像头</span></a>
+    <a href="#/data" data-tab="data"><i>📈</i><span>数据</span></a>
+  </nav>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

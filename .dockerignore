@@ -1,0 +1,11 @@
+.git
+.gitignore
+README.md
+README.en.md
+data
+scripts
+node_modules
+tests/__pycache__
+**/__pycache__
+*.pyc
+.DS_Store
