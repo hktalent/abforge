@@ -5,6 +5,7 @@
 鉴权：`Authorization: Bearer <token>`（token 由 /api/auth/register 或 /api/auth/login 颁发）。
 公开接口：/api/health、/api/meta、/api/auth/register、/api/auth/login。
 """
+import os
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -22,9 +23,18 @@ STATIC_DIR = BASE_DIR / "static"
 app = FastAPI(title="AbForge", version="2.0.0")
 
 
+def _admin_usernames():
+    """管理员用户名白名单：环境变量 ABFORGE_ADMINS=xxyxx,other（逗号分隔，大小写不敏感）。"""
+    raw = os.environ.get("ABFORGE_ADMINS", "")
+    return {x.strip().lower() for x in raw.split(",") if x.strip()}
+
+
 @app.on_event("startup")
 def _startup():
     db.init_db()
+    # 环境变量里列出的用户名自动成为管理员（已注册的立即生效，之后注册的注册时生效）
+    for name in _admin_usernames():
+        db.set_admin(name, True)
 
 
 def _today():
@@ -70,8 +80,9 @@ def auth_register(request: Request, payload: dict = Body(...), lang: str = Depen
         raise _err(400, lang, "密码长度需为 6~128 位", "Password must be 6-128 characters")
     if len(display_name) > 32:
         display_name = display_name[:32]
+    is_admin = username.strip().lower() in _admin_usernames()
     try:
-        user = db.create_user(username, authlib.hash_password(password), display_name)
+        user = db.create_user(username, authlib.hash_password(password), display_name, is_admin=is_admin)
     except ValueError:
         raise _err(409, lang, "用户名已被注册", "Username is already taken")
     token = db.create_token(user["id"])
@@ -92,7 +103,8 @@ def auth_login(request: Request, payload: dict = Body(...), lang: str = Depends(
     authlib.clear_login_fails(key)
     token = db.create_token(row["id"])
     return {"token": token, "user": {"id": row["id"], "username": row["username"],
-                                     "display_name": row["display_name"], "created_at": row["created_at"]}}
+                                     "display_name": row["display_name"], "is_admin": bool(row["is_admin"]),
+                                     "created_at": row["created_at"]}}
 
 
 @app.get("/api/auth/me")
@@ -117,6 +129,42 @@ def auth_password(payload: dict = Body(...), auth: dict = Depends(get_auth), lan
         raise _err(400, lang, "密码长度需为 6~128 位", "Password must be 6-128 characters")
     db.set_password_hash(uid, authlib.hash_password(new))
     db.delete_user_tokens(uid, keep=auth["token"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- 管理员
+
+def require_admin(auth: dict = Depends(get_auth), lang: str = Depends(get_lang)):
+    if not auth["user"].get("is_admin"):
+        raise _err(403, lang, "需要管理员权限", "Admin permission required")
+    return auth
+
+
+@app.get("/api/admin/users")
+def admin_list_users(auth: dict = Depends(require_admin)):
+    users = db.list_users_admin()
+    return {"users": users, "total": len(users)}
+
+
+@app.post("/api/admin/users/{uid}/password")
+def admin_set_password(uid: int, payload: dict = Body(...), auth: dict = Depends(require_admin),
+                       lang: str = Depends(get_lang)):
+    if not db.get_user(uid):
+        raise _err(404, lang, "用户不存在", "User not found")
+    new = payload.get("new_password")
+    if not authlib.valid_password(new):
+        raise _err(400, lang, "密码长度需为 6~128 位", "Password must be 6-128 characters")
+    db.set_password_hash(uid, authlib.hash_password(new))
+    db.delete_user_tokens(uid)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/users/{uid}")
+def admin_delete_user(uid: int, auth: dict = Depends(require_admin), lang: str = Depends(get_lang)):
+    if uid == auth["user"]["id"]:
+        raise _err(400, lang, "不能删除自己的账号", "You cannot delete your own account")
+    if not db.delete_user(uid):
+        raise _err(404, lang, "用户不存在", "User not found")
     return {"ok": True}
 
 

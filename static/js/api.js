@@ -38,3 +38,4 @@ async function req(method, path, body, opts = {}) {
 export const get = (p, o) => req('GET', p, undefined, o);
 export const post = (p, b, o) => req('POST', p, b === undefined ? {} : b, o);
 export const put = (p, b, o) => req('PUT', p, b, o);
+export const del = (p, o) => req('DELETE', p, undefined, o);

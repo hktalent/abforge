@@ -21,6 +21,13 @@ export async function render(root, ctx) {
       <p class="tiny muted mt8">${t('你的计划、训练记录、围度和统计只属于这个账号，其他账号看不到。')}</p>
     </div>
 
+    ${user.is_admin ? `
+    <div class="card">
+      <h3>🛡 ${t('管理后台')} <span class="chip accent">${t('管理员')}</span></h3>
+      <p class="small muted">${t('查看所有注册用户的信息与训练概况，重置用户密码，删除账号。')}</p>
+      <a class="btn primary mt8" href="#/admin">${t('进入用户管理')}</a>
+    </div>` : ''}
+
     <div class="card">
       <h3>🔒 ${t('修改密码')}</h3>
       <label class="field">${t('原密码')}<input type="password" id="pwOld" autocomplete="current-password" maxlength="128"></label>

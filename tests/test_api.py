@@ -299,3 +299,113 @@ def test_english_responses(client, auth):
     # 账号接口英文错误
     e = client.post("/api/auth/register", json={"username": "x", "password": "secret123"}, headers={"X-Lang": "en"})
     assert e.status_code == 400 and e.json()["detail"].startswith("Username must be")
+
+# ---------------------------------------------------------------- 管理员
+
+def _reg(client, username, password="secret123"):
+    r = client.post("/api/auth/register", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_admin_permissions_and_user_management(client):
+    boss = _reg(client, "boss")
+    h_boss = {"Authorization": "Bearer " + boss["token"]}
+    assert boss["user"]["is_admin"] is False
+
+    # 普通用户访问管理员接口 → 403（中 / 英）
+    assert client.get("/api/admin/users", headers=h_boss).status_code == 403
+    assert client.get("/api/admin/users", headers=h_boss).json()["detail"] == "需要管理员权限"
+    assert client.get("/api/admin/users", headers=dict(h_boss, **{"X-Lang": "en"})).json()["detail"] == "Admin permission required"
+    assert client.post("/api/admin/users/1/password", json={"new_password": "abcdef"}, headers=h_boss).status_code == 403
+    assert client.delete("/api/admin/users/1", headers=h_boss).status_code == 403
+    # 未登录 → 401
+    assert client.get("/api/admin/users").status_code == 401
+
+    # 设为管理员后可以列出所有用户及其训练概况
+    from app import db
+    assert db.set_admin("boss", True) is True
+    assert db.set_admin("nobody", True) is False
+    me = client.get("/api/auth/me", headers=h_boss).json()
+    assert me["user"]["is_admin"] is True
+
+    alice = _reg(client, "alice")
+    h_alice = {"Authorization": "Bearer " + alice["token"]}
+    client.post("/api/plan/generate", json={"level": "intermediate", "days_per_week": 4}, headers=h_alice)
+    client.post("/api/sessions", json={"items": [{"exercise_id": "crunch", "sets": [{"reps": 20, "score": 88}]}],
+                                       "source": "camera", "completed": True}, headers=h_alice)
+    client.post("/api/measurements", json={"weight_kg": 60}, headers=h_alice)
+
+    r = client.get("/api/admin/users", headers=h_boss)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 2
+    by_name = {u["username"]: u for u in data["users"]}
+    assert set(by_name) == {"boss", "alice"}
+    a = by_name["alice"]
+    assert a["is_admin"] is False and a["level"] == "intermediate" and a["days_per_week"] == 4
+    assert a["sessions"] == 1 and a["completed_sessions"] == 1 and a["total_reps"] == 20 and a["measurements"] == 1
+    assert a["plan"]["weeks"] == 8 and a["plan"]["level"] == "intermediate"
+    assert a["last_session"] and a["tokens"] == 1
+    assert by_name["boss"]["plan"] is None and by_name["boss"]["sessions"] == 0 and by_name["boss"]["is_admin"] is True
+    # 不暴露密码哈希 / 令牌
+    dumped = r.text
+    assert "password" not in dumped and "pbkdf2" not in dumped
+
+    # 管理员改密码：旧密码 / 旧 token 立即失效，新密码可登录，数据保留
+    uid = a["id"]
+    assert client.post(f"/api/admin/users/{uid}/password", json={"new_password": "123"}, headers=h_boss).status_code == 400
+    assert client.post("/api/admin/users/9999/password", json={"new_password": "abcdef"}, headers=h_boss).status_code == 404
+    r = client.post(f"/api/admin/users/{uid}/password", json={"new_password": "reset456"}, headers=h_boss)
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert client.get("/api/auth/me", headers=h_alice).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "alice", "password": "secret123"}).status_code == 401
+    alice2 = client.post("/api/auth/login", json={"username": "alice", "password": "reset456"})
+    assert alice2.status_code == 200
+    h_alice2 = {"Authorization": "Bearer " + alice2.json()["token"]}
+    assert client.get("/api/stats", headers=h_alice2).json()["total_sessions"] == 1
+    assert client.get("/api/measurements", headers=h_alice2).json()["measurements"][0]["weight_kg"] == 60
+
+    # 管理员不能删除自己；删除别人后账号、数据、令牌全部消失
+    r = client.delete(f"/api/admin/users/{boss['user']['id']}", headers=h_boss)
+    assert r.status_code == 400 and "自己" in r.json()["detail"]
+    assert client.delete("/api/admin/users/9999", headers=h_boss).status_code == 404
+    assert client.delete(f"/api/admin/users/{uid}", headers=h_boss).status_code == 200
+    assert client.get("/api/auth/me", headers=h_alice2).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "alice", "password": "reset456"}).status_code == 401
+    assert [u["username"] for u in client.get("/api/admin/users", headers=h_boss).json()["users"]] == ["boss"]
+    # 被删除用户名可以重新注册（全新空数据）
+    again = _reg(client, "alice", "brandnew1")
+    h3 = {"Authorization": "Bearer " + again["token"]}
+    assert client.get("/api/plan/active", headers=h3).json() == {"program": None}
+    assert client.get("/api/stats", headers=h3).json()["total_sessions"] == 0
+    from app import db as _db
+    with _db.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM sessions WHERE user_id = ?", (uid,)).fetchone()[0] == 0
+        assert c.execute("SELECT COUNT(*) FROM measurements WHERE user_id = ?", (uid,)).fetchone()[0] == 0
+
+
+def test_admin_env_bootstrap_and_is_admin_migration(tmp_path, monkeypatch):
+    import sqlite3
+    from app import db, main
+    # 老 users 表没有 is_admin 列 → 迁移时自动补列，默认非管理员
+    path = str(tmp_path / "users_old.db")
+    c = sqlite3.connect(path)
+    c.executescript("""
+    CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, username_lc TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now','localtime')));
+    INSERT INTO users (username, username_lc, password_hash) VALUES ('xxyxx', 'xxyxx', 'x');
+    """)
+    c.commit(); c.close()
+    db.init_db(path)
+    u = db.get_user_by_username("xxyxx")
+    assert not u["is_admin"]
+    monkeypatch.setenv("ABFORGE_ADMINS", "xxyxx, Other")
+    main._startup()
+    assert db.get_user_by_username("xxyxx")["is_admin"]
+    assert db.get_user(u["id"])["is_admin"] is True
+    assert main._admin_usernames() == {"xxyxx", "other"}
+    # 注册时命中白名单直接成为管理员
+    tc = TestClient(main.app)
+    r = tc.post("/api/auth/register", json={"username": "Other", "password": "secret123"})
+    assert r.status_code == 200 and r.json()["user"]["is_admin"] is True

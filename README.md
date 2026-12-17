@@ -20,6 +20,7 @@
 | 📊 Data | Streaks, 12-week heatmap, form-score trend, weekly volume, per-exercise leaderboard, weight / waist curves, 12 badges, history |
 | 🌐 English / 中文 | One-tap `EN / 中` switch in the top bar: UI, exercise library, form cues, voice prompts, plan, weekly reviews and badges are all bilingual; first visit follows the browser language and the choice is remembered |
 | 👤 Accounts & private data | Sign up / sign in with username + password (PBKDF2-SHA256). Every user has their own plan, sessions, measurements and stats — fully isolated by `user_id`. Change password, sign out, 30-day bearer tokens |
+| 🛡 Admin console | Administrators (set via `ABFORGE_ADMINS`) get **User management**: see every registered user's account info and training summary (never passwords), reset a user's password (revokes their sessions), or delete an account together with all its data |
 | 📌 Always-visible chrome | Fixed header and fixed footer; the footer is the shared site-wide links bar generated from `site-links/links.json` (one place to maintain links across all my sites) |
 | 🗄 Self-contained SQLite | Zero config; data lives in the Docker volume `abforge-data` |
 
@@ -65,6 +66,18 @@ ABFORGE_DB=./data/abforge.db uvicorn app.main:app --port 8788
 - Data model: `profiles`, `programs`, `sessions`, `measurements` all carry `user_id`; every query filters by the authenticated user, so accounts cannot see each other's data.
 - Upgrading from the earlier single-user build: old tables (no `user_id` column) are renamed to `*_legacy` on startup and a clean multi-user schema is created — register a new account after upgrading.
 - Public deployment: put the app behind HTTPS (e.g. a Cloudflare Tunnel). Camera access requires a secure context, so `https://` is mandatory for remote users.
+
+### Administrators
+
+- Admin usernames come from the `ABFORGE_ADMINS` environment variable (comma-separated, case-insensitive; `docker-compose.yml` ships with `ABFORGE_ADMINS=xxyxx`). Names already registered are promoted at startup; names that register later become admins on sign-up.
+- An admin sees **My account → Admin console** (`#/admin`): every account with ID, join time, goal (level · days/week), current plan, completed/total sessions, total reps, last workout, measurement count and active device count. Password hashes and tokens are never returned.
+- **Reset password**: sets a new password (≥ 6 chars) and revokes all tokens of that user, so their devices are signed out and must use the new password. Training data is untouched.
+- **Delete account**: removes the user and all of their profile / programs / sessions / measurements / tokens. Admins cannot delete their own account here (use another admin), and the action is irreversible.
+- Non-admins calling `/api/admin/*` get `403`; the UI hides the admin entry and shows a "Admin permission required" card if they open `#/admin` directly.
+
+| Admin console | Login |
+| --- | --- |
+| ![](./docs/screenshots/09-admin.png) | ![](./docs/screenshots/08-login.png) |
 
 ## How to use
 
@@ -179,6 +192,9 @@ All `/api/*` endpoints except `/api/health`, `/api/meta` and the two auth entry 
 | GET | `/api/auth/me` | current user + training profile |
 | POST | `/api/auth/logout` | revoke the current token |
 | POST | `/api/auth/password` | change password (revokes other tokens) |
+| GET | `/api/admin/users` | admin only: list all users with account info + training summary |
+| POST | `/api/admin/users/{id}/password` | admin only: reset a user's password (revokes all their tokens) |
+| DELETE | `/api/admin/users/{id}` | admin only: delete a user and all their data (cannot delete yourself) |
 | GET / PUT | `/api/profile` | nickname, weight, waist, goal |
 | POST | `/api/plan/generate` | generate a new 8-week plan (replaces the active one) |
 | GET | `/api/plan/active` | active plan + full schedule + review history |
@@ -200,7 +216,7 @@ node --test tests/analyzers.test.mjs tests/i18n.test.mjs
 ```
 
 - `tests/i18n.test.mjs` scans every `t('…')` call in the frontend sources and every `data-i18n` attribute in `index.html`, then asserts that each Chinese key has an English translation and that `{0}` placeholders match one-to-one.
-- `pytest` (28 tests) covers auth (register / login / logout / password change / throttling / legacy DB migration), per-user data isolation, both languages (Chinese output stays unchanged, English output is checked for `/api/meta`, plan generation, check-in, sessions, stats, badges and error messages), plus unit tests for schedule/review localization.
+- `pytest` (30 tests) covers auth (register / login / logout / password change / throttling / legacy DB migration), admin permissions + user management (list / reset password / delete / self-protection / env bootstrap), per-user data isolation, both languages (Chinese output stays unchanged, English output is checked for `/api/meta`, plan generation, check-in, sessions, stats, badges and error messages), plus unit tests for schedule/review localization.
 
 The fixed footer (`static/js/footer.js`) is generated — do not edit it by hand. To add or rename a site link, edit `../site-links/links.json` and run:
 

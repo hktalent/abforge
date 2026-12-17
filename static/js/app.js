@@ -9,9 +9,10 @@ import * as coachView from './views/coach.js';
 import * as cameraView from './views/camera.js';
 import * as dataView from './views/data.js';
 import * as accountView from './views/account.js';
+import * as adminView from './views/admin.js';
 import * as authView from './views/auth.js';
 
-const VIEWS = { today: todayView, plan: planView, coach: coachView, camera: cameraView, data: dataView, account: accountView };
+const VIEWS = { today: todayView, plan: planView, coach: coachView, camera: cameraView, data: dataView, account: accountView, admin: adminView };
 const state = { meta: null, cleanup: null, user: null };
 let routeToken = 0;
 

@@ -355,3 +355,7 @@ ul.tips li { margin: 3px 0; }
   .coach-stage { height: 320px; }
   .cam-stage { aspect-ratio: 16 / 10; }
 }
+/* 管理后台 */
+.admin-user .admin-username { font-size: 15px; }
+.admin-reset { padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: rgba(255, 255, 255, .02); }
+.admin-reset input { margin-top: 0; }

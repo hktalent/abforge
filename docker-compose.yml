@@ -10,6 +10,8 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - ABFORGE_DB=/data/abforge.db
+      # 管理员用户名白名单（逗号分隔）：已注册的启动时自动提升为管理员，之后注册的注册时生效
+      - ABFORGE_ADMINS=xxyxx
     restart: unless-stopped
 
 volumes:

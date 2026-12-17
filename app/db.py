@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
     username_lc TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS auth_tokens (
@@ -83,8 +84,10 @@ def _table_columns(c, name):
 
 
 def _migrate_legacy(c):
-    """把旧版单用户表改名成 *_legacy，避免与新 schema 冲突（幂等）。"""
+    """把旧版单用户表改名成 *_legacy，避免与新 schema 冲突（幂等）；并给老 users 表补 is_admin 列。"""
     existing = {r["name"] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if "users" in existing and "is_admin" not in _table_columns(c, "users"):
+        c.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
     for name in _LEGACY_TABLES:
         if name not in existing:
             continue
@@ -128,18 +131,18 @@ def conn():
 
 def _user_out(r):
     return {"id": r["id"], "username": r["username"], "display_name": r["display_name"],
-            "created_at": r["created_at"]}
+            "is_admin": bool(r["is_admin"]), "created_at": r["created_at"]}
 
 
-def create_user(username, password_hash, display_name=""):
+def create_user(username, password_hash, display_name="", is_admin=False):
     """创建用户 + 默认 profile。用户名重复时抛 ValueError('exists')。"""
     with conn() as c:
         lc = username.strip().lower()
         if c.execute("SELECT 1 FROM users WHERE username_lc = ?", (lc,)).fetchone():
             raise ValueError("exists")
         cur = c.execute(
-            "INSERT INTO users (username, username_lc, display_name, password_hash) VALUES (?, ?, ?, ?)",
-            (username.strip(), lc, display_name or username.strip(), password_hash))
+            "INSERT INTO users (username, username_lc, display_name, password_hash, is_admin) VALUES (?, ?, ?, ?, ?)",
+            (username.strip(), lc, display_name or username.strip(), password_hash, 1 if is_admin else 0))
         uid = cur.lastrowid
         c.execute("INSERT OR IGNORE INTO profiles (user_id, name) VALUES (?, ?)", (uid, display_name or username.strip()))
         r = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
@@ -191,6 +194,59 @@ def get_user_by_token(token):
 def delete_token(token):
     with conn() as c:
         c.execute("DELETE FROM auth_tokens WHERE token = ?", (token,))
+
+
+def set_admin(username, flag=True):
+    """按用户名设置 / 取消管理员（用户不存在返回 False）。"""
+    with conn() as c:
+        cur = c.execute("UPDATE users SET is_admin = ? WHERE username_lc = ?",
+                        (1 if flag else 0, username.strip().lower()))
+        return cur.rowcount > 0
+
+
+def delete_user(uid):
+    """删除账号及其全部数据（profile / 计划 / 训练记录 / 围度 / 令牌）。"""
+    with conn() as c:
+        for table in ("profiles", "programs", "sessions", "measurements", "auth_tokens"):
+            c.execute("DELETE FROM %s WHERE user_id = ?" % table, (uid,))
+        cur = c.execute("DELETE FROM users WHERE id = ?", (uid,))
+        return cur.rowcount > 0
+
+
+def list_users_admin():
+    """管理员视图：所有用户 + 账号信息 + 训练概况（不含密码哈希 / 令牌）。"""
+    with conn() as c:
+        users = [dict(r) for r in c.execute(
+            "SELECT id, username, display_name, is_admin, created_at FROM users ORDER BY id ASC").fetchall()]
+        for u in users:
+            uid = u["id"]
+            u["is_admin"] = bool(u["is_admin"])
+            p = c.execute("SELECT level, days_per_week, name FROM profiles WHERE user_id = ?", (uid,)).fetchone()
+            u["level"] = p["level"] if p else None
+            u["days_per_week"] = p["days_per_week"] if p else None
+            u["profile_name"] = p["name"] if p else None
+            prog = c.execute(
+                "SELECT spec_json FROM programs WHERE user_id = ? AND active = 1 ORDER BY id DESC LIMIT 1",
+                (uid,)).fetchone()
+            if prog:
+                try:
+                    spec = json.loads(prog["spec_json"])
+                except Exception:
+                    spec = {}
+                u["plan"] = {"level": spec.get("level"), "days_per_week": spec.get("days_per_week"),
+                             "weeks": spec.get("weeks"), "start_date": spec.get("start_date")}
+            else:
+                u["plan"] = None
+            r = c.execute(
+                "SELECT COUNT(*) AS n, SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done, "
+                "MAX(date) AS last_date, COALESCE(SUM(reps), 0) AS reps FROM sessions WHERE user_id = ?", (uid,)).fetchone()
+            u["sessions"] = r["n"] or 0
+            u["completed_sessions"] = r["done"] or 0
+            u["last_session"] = r["last_date"]
+            u["total_reps"] = r["reps"] or 0
+            u["measurements"] = c.execute("SELECT COUNT(*) FROM measurements WHERE user_id = ?", (uid,)).fetchone()[0]
+            u["tokens"] = c.execute("SELECT COUNT(*) FROM auth_tokens WHERE user_id = ?", (uid,)).fetchone()[0]
+        return users
 
 
 def delete_user_tokens(uid, keep=None):
