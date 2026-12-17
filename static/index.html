@@ -11,22 +11,23 @@
   <header class="topbar">
     <a class="brand" href="#/today">
       <span class="logo">▲</span>
-      <span class="brand-text">AbForge<small>腹肌养成教练</small></span>
+      <span class="brand-text">AbForge<small data-i18n="腹肌养成教练">腹肌养成教练</small></span>
     </a>
     <div class="top-right">
-      <button class="icon-btn" id="voiceBtn" title="语音提示开关">🔊</button>
-      <a class="streak-chip" href="#/data">🔥 <b id="streakNum">0</b> 天</a>
+      <button class="icon-btn" id="langBtn" title="切换语言 / Switch language">EN</button>
+      <button class="icon-btn" id="voiceBtn" title="语音提示开关" data-i18n-title="语音提示开关">🔊</button>
+      <a class="streak-chip" href="#/data">🔥 <b id="streakNum">0</b> <span data-i18n="天">天</span></a>
     </div>
   </header>
 
   <main id="view" class="view"></main>
 
   <nav class="tabbar" id="tabbar">
-    <a href="#/today" data-tab="today"><i>🏠</i><span>今日</span></a>
-    <a href="#/plan" data-tab="plan"><i>📅</i><span>计划</span></a>
-    <a href="#/coach" data-tab="coach"><i>🧑‍🏫</i><span>陪练</span></a>
-    <a href="#/camera" data-tab="camera"><i>📷</i><span>摄像头</span></a>
-    <a href="#/data" data-tab="data"><i>📈</i><span>数据</span></a>
+    <a href="#/today" data-tab="today"><i>🏠</i><span data-i18n="今日">今日</span></a>
+    <a href="#/plan" data-tab="plan"><i>📅</i><span data-i18n="计划">计划</span></a>
+    <a href="#/coach" data-tab="coach"><i>🧑‍🏫</i><span data-i18n="陪练">陪练</span></a>
+    <a href="#/camera" data-tab="camera"><i>📷</i><span data-i18n="摄像头">摄像头</span></a>
+    <a href="#/data" data-tab="data"><i>📈</i><span data-i18n="数据">数据</span></a>
   </nav>
 
   <div id="toast" class="toast"></div>

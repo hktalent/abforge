@@ -145,3 +145,66 @@ def test_grades():
     assert scoring.calc_streak(["2026-01-05", "2026-01-06"], date(2026, 1, 6)) == 2
     assert scoring.calc_streak(["2026-01-05", "2026-01-06"], date(2026, 1, 7)) == 2
     assert scoring.longest_streak(["2026-01-01", "2026-01-02", "2026-01-05"]) == 2
+
+def test_en_localization_of_schedule_and_review():
+    from app import i18n
+    assert i18n.norm("en-US") == "en" and i18n.norm("zh-CN") == "zh" and i18n.norm(None) == "zh"
+    assert i18n.tr("en", "中文", "English") == "English" and i18n.tr("zh", "中文", "English") == "中文"
+
+    spec = plans.new_spec("beginner", 3, MONDAY)
+    days_en = plans.build_schedule(spec, "en")
+    days_zh = plans.build_schedule(spec)
+    assert days_en[0]["title"] == "Core front chain · Training day"
+    assert days_en[0]["is_training"] and days_en[0]["items"][0]["name"] == "Crunch"
+    assert days_zh[0]["items"][0]["name"] == "卷腹"
+    assert days_en[0]["phase"] == "Base adaptation" and days_zh[0]["phase"] == "基础适应"
+    rest_en = next(d for d in days_en if not d["is_training"])
+    assert rest_en["title"] == "Rest day" and "stretch" in rest_en["note"]
+
+    # 复盘结论按语言重建
+    sessions = _complete_week(spec, 1, 65)
+    plans.review_elapsed_weeks(spec, sessions, MONDAY + timedelta(days=7))
+    rec = spec["reviews"]["1"]
+    en = plans.localize_review(rec, "en")
+    assert en["decision"]["action"] == "Trim volume, polish form"
+    assert "average form score 65.0" in en["decision"]["reason"]
+    assert rec["decision"]["action"] == "降量打磨动作"      # 原记录仍是中文
+    assert plans.localize_review(rec, "zh") is rec
+    # 英文 schedule 里的 override 文案也是英文
+    days_en2 = plans.build_schedule(spec, "en")
+    wk2 = next(d for d in days_en2 if d["week"] == 2 and d["is_training"])
+    assert wk2["override"]["action"] == "Trim volume, polish form"
+    assert "cut 15%" in wk2["note"]
+
+    # 弱项动作名按语言输出
+    spec2 = plans.new_spec("beginner", 3, MONDAY)
+    d1 = [d for d in plans.build_schedule(spec2) if d["week"] == 1 and d["is_training"]]
+    sess = [{"date": d["date"], "completed": True, "score": 80,
+             "items": [{"exercise_id": it["exercise_id"], "score": 60 if it["exercise_id"] == "plank" else 88} for it in d["items"]]} for d in d1]
+    plans.review_elapsed_weeks(spec2, sess, MONDAY + timedelta(days=7))
+    en2 = plans.localize_review(spec2["reviews"]["1"], "en")
+    assert en2["weak"][0]["name"] == "Plank"
+    assert "weak points: Plank" in en2["decision"]["reason"]
+
+
+def test_catalog_and_badges_bilingual():
+    from app import scoring
+    from app.exercises import public_catalog
+    en = public_catalog("en"); zh = public_catalog("zh")
+    assert en["exercises"][0]["name"] == "Crunch" and zh["exercises"][0]["name"] == "卷腹"
+    assert en["exercises"][0]["cues"] == [c for c in en["exercises"][0]["cues"] if c.isascii()]
+    # analyzer 提示语也本地化，且阈值数值不变
+    w_en = en["exercises"][0]["analyzer"]["rules"][0]["warn"]
+    w_zh = zh["exercises"][0]["analyzer"]["rules"][0]["warn"]
+    assert w_en != w_zh and w_en.isascii() and not w_zh.isascii()
+    assert en["exercises"][0]["analyzer"]["rom"]["penalty"] == zh["exercises"][0]["analyzer"]["rom"]["penalty"]
+    assert en["exercises"][0]["analyzer"]["up"] == zh["exercises"][0]["analyzer"]["up"]
+    # 平板与登山跑的关键词
+    for item in en["exercises"]:
+        for k in ("name", "muscles", "camera", "summary"):
+            assert item[k].isascii(), (item["id"], k, item[k])
+        assert all(c.isascii() for c in item["cues"] + item["mistakes"])
+    b_en = scoring.badges_for("en"); b_zh = scoring.badges_for("zh")
+    assert len(b_en) == len(b_zh) == 12
+    assert b_en[0]["name"] == "First Step" and b_zh[0]["name"] == "迈出第一步"
+    assert all(b["desc"].isascii() for b in b_en)

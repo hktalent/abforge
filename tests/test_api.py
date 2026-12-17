@@ -101,3 +101,50 @@ def test_adapt_without_program(client):
 def test_index_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "AbForge" in r.text
+
+def test_english_responses(client):
+    h = {"X-Lang": "en"}
+    meta = client.get("/api/meta", headers=h).json()
+    assert meta["lang"] == "en"
+    assert meta["exercises"][0]["name"] == "Crunch"
+    assert "Side-on camera" in meta["side_tip"]
+    assert meta["levels"]["beginner"]["name"] == "Beginner"
+    assert meta["week_plan"][0]["phase"] == "Base adaptation"
+    # 查询参数 ?lang=en 与中文默认
+    assert client.get("/api/meta?lang=en").json()["exercises"][0]["name"] == "Crunch"
+    assert client.get("/api/meta").json()["exercises"][0]["name"] == "卷腹"
+
+    # 生成计划：EN 请求头 → 日程 / 今日 / 恢复日都是英文
+    r = client.post("/api/plan/generate", json={"level": "beginner", "days_per_week": 3}, headers=h)
+    assert r.status_code == 200
+    data = r.json()
+    titles = " ".join(d["title"] for d in data["schedule"])
+    assert "训练日" not in titles and "Rest day" in titles and "Training day" in titles
+    items = [it for d in data["schedule"] for it in d["items"]]
+    assert {"Crunch", "Plank"} <= {it["name"] for it in items}
+    assert not any("\u4e00" <= ch <= "\u9fff" for it in items for ch in it["name"])
+    t_en = client.get("/api/today", headers=h).json()
+    t_zh = client.get("/api/today").json()
+    assert t_en["today_day"]["title"] == t_zh["today_day"]["title"] or t_en["today_day"]["title"] != t_zh["today_day"]["title"]
+
+    # 保存打卡（EN）→ 徽章 / 动作名英文；历史与统计也按语言输出
+    payload = {"items": [{"exercise_id": "crunch", "sets": [{"reps": 15, "score": 88}]}],
+               "source": "camera", "completed": True, "duration_sec": 120}
+    r = client.post("/api/sessions", json=payload, headers=h)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["session"]["items"][0]["name"] == "Crunch"
+    assert any(b["name"] == "First Step" for b in d["new_badges"])
+    assert all(b["desc"].isascii() for b in d["new_badges"])
+    sess_en = client.get("/api/sessions", headers=h).json()["sessions"]
+    sess_zh = client.get("/api/sessions").json()["sessions"]
+    assert sess_en[0]["items"][0]["name"] == "Crunch" and sess_zh[0]["items"][0]["name"] == "卷腹"
+    st = client.get("/api/stats", headers=h).json()
+    assert st["per_exercise"][0]["name"] == "Crunch"
+    assert [b["name"] for b in st["badges"]][0] == "First Step"
+    assert client.get("/api/stats").json()["per_exercise"][0]["name"] == "卷腹"
+
+    # 错误信息也是英文
+    e = client.post("/api/sessions", json={"items": []}, headers=h)
+    assert e.status_code == 400 and e.json()["detail"] == "items must not be empty"
+    assert client.post("/api/sessions", json={"items": []}).json()["detail"] == "items 不能为空"

@@ -1,4 +1,6 @@
 // util.js — 通用小工具
+import { t, getLang } from './i18n.js';
+
 export function esc(s) {
   return String(s === null || s === undefined ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -15,7 +17,10 @@ export function toast(msg, ms = 2200) {
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
-export const WD = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const WD_ZH = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const WD_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MON_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function wdName(i) { return (getLang() === 'en' ? WD_EN : WD_ZH)[i] || ''; }
 export function todayISO() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
@@ -28,7 +33,9 @@ export function fmtMD(iso) {
 }
 export function fmtDateCN(iso) {
   const d = new Date(iso + 'T00:00:00');
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${WD[(d.getDay() + 6) % 7]}`;
+  const wd = wdName((d.getDay() + 6) % 7);
+  if (getLang() === 'en') return `${MON_EN[d.getMonth()]} ${d.getDate()} ${wd}`;
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${wd}`;
 }
 export function gradeClass(score) {
   if (score === null || score === undefined) return '';
@@ -57,10 +64,13 @@ export function scoreColor(score) {
 export function fmtDuration(sec) {
   sec = Math.round(sec || 0);
   const m = Math.floor(sec / 60), s = sec % 60;
+  if (getLang() === 'en') return m ? `${m}m ${s}s` : `${s}s`;
   return m ? `${m}分${s}秒` : `${s}秒`;
 }
 export function sourceName(src) {
-  return { camera: '摄像头跟练', follow: '视频陪练', manual: '手动记录' }[src] || src;
+  const zh = { camera: '摄像头跟练', follow: '视频陪练', manual: '手动记录' };
+  const en = { camera: 'Camera', follow: 'Coach', manual: 'Manual' };
+  return (getLang() === 'en' ? en : zh)[src] || src;
 }
 
 export function setupCanvas(canvas) {
@@ -82,7 +92,7 @@ export function lineChart(canvas, labels, series) {
   const all = series.flatMap(s => s.values.filter(v => v !== null && v !== undefined));
   if (!all.length) {
     ctx.fillStyle = '#6d7f95'; ctx.font = '13px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('暂无数据', w / 2, h / 2);
+    ctx.fillText(t('暂无数据'), w / 2, h / 2);
     return;
   }
   let min = Math.min(...all), max = Math.max(...all);

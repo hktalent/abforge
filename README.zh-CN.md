@@ -16,6 +16,7 @@
 | 🧑‍🏫 视频陪练 | 按计划或自由组合开练：动画示范（火柴人按标准节奏做动作）+ 节拍音 + 语音口令 + 组间休息倒计时 + 结算保存；也可以填自己的跟练视频链接 |
 | 📷 摄像头矫正 | 浏览器本地 MediaPipe Pose 识别 33 个关键点，实时画骨架、数次数 / 计时，按关节角度判定动作规范，**每一下都打分（满分 100）**，走形当场提示并语音纠正 |
 | 📊 数据 | 连续打卡、热力图、规范分趋势、周容量、动作能力榜、体重/腰围曲线、12 枚徽章、历史记录 |
+| 🌐 中英双语 | 右上角 `EN / 中` 一键切换：界面、动作库、打分提示、语音口令、计划、周期复盘、徽章全部双语；首访按浏览器语言自动选择并记住偏好 |
 | 🗄 单机 SQLite | 零配置，数据存在 Docker volume `abforge-data` |
 
 | 计划页 | 陪练 | 摄像头矫正 | 数据 |
@@ -62,6 +63,20 @@ ABFORGE_DB=./data/abforge.db uvicorn app.main:app --port 8788
    - 画面左上显示当前动作 / 组数和次数（平板为秒数），右上显示规范分，左下为当前关节角，右下为姿态提示；骨架颜色随规范分变化（绿 ≥85 / 黄 ≥70 / 红 <70）。
    - 一组做完自动进入休息，全部完成或点「结束并结算」后出报告：综合得分、等级、每组次数/时长/得分、下次重点改正的扣分项，可一键保存到今日打卡。
    - 陪练不会打分；打分只来自摄像头模式（基于关节角度）。
+
+## 双语（中 / EN）
+
+- 右上角 `EN` / `中` 按钮即时切换，不需要刷新；首次访问按浏览器语言自动选择（`zh-*` → 中文，其余 → English），选择保存在 `localStorage`。
+- 切换语言后，`/api/meta`、`/api/today`、`/api/plan/active`、`/api/sessions`、`/api/stats` 会随请求头 `X-Lang: en|zh`（或查询参数 `?lang=en`）返回对应语言的文案：动作名称、动作要点与常见错误、摄像头扣分提示、计划标题与备注、周期复盘结论、徽章名称与说明、错误信息。
+- 数据库里始终保存中文原文与结构化复盘字段（`code / week / done / scheduled / avg`），英文复盘文案在接口出口按字段重新生成，历史记录切换语言后依然正确。
+- 陪练语音会跟随界面语言切换（`zh-CN` / `en-US`）。
+- 已知限制：训练时写入记录的「扣分提示」沿用当次训练的语言原文（历史记录里的提示不会回溯翻译）。
+
+英文界面预览：
+
+| Today | Stats |
+| --- | --- |
+| ![](./docs/screenshots/06-en-today.png) | ![](./docs/screenshots/07-en-data.png) |
 
 ## 打分规则
 
@@ -117,6 +132,7 @@ abforge/
 ├── static/                 # 原生 ES Module 前端（无构建步骤）
 │   ├── index.html
 │   ├── css/app.css
+│   ├── js/i18n.js          # 双语字典与 t()（中文原文作 key）
 │   ├── js/analyzers.js     # 计数 / 交替 / 保持三种分析器 + 打分（浏览器与 Node 共用）
 │   ├── js/figure.js        # 火柴人示范动画
 │   ├── js/voice.js         # 语音口令（speechSynthesis）+ 节拍音（WebAudio）
@@ -125,7 +141,8 @@ abforge/
 ├── tests/
 │   ├── test_core.py        # 计划、复盘、打分单元测试（pytest）
 │   ├── test_api.py         # 接口测试（fastapi TestClient）
-│   └── analyzers.test.mjs  # 分析器打分测试（node:test，合成关键点轨迹）
+│   ├── analyzers.test.mjs  # 分析器打分测试（node:test，合成关键点轨迹）
+│   └── i18n.test.mjs       # 双语字典完整性与 t() 行为测试
 ├── scripts/fetch-assets.sh # 下载 MediaPipe tasks-vision 与姿态模型
 ├── Dockerfile / docker-compose.yml
 └── docs/screenshots/
@@ -136,7 +153,7 @@ abforge/
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 健康检查 |
-| GET | `/api/meta` | 动作库、难度、打分说明等前端元数据 |
+| GET | `/api/meta` | 动作库、难度、打分说明等前端元数据（按 `X-Lang` / `?lang=` 本地化） |
 | GET / PUT | `/api/profile` | 昵称、体重、腰围、目标 |
 | POST | `/api/plan/generate` | 生成 8 周计划（会替换当前计划） |
 | GET | `/api/plan/active` | 当前计划 + 全部日程 + 周期复盘记录 |
@@ -153,9 +170,11 @@ abforge/
 ```bash
 # 后端 + 接口测试（容器内跑，无需在宿主机装依赖）
 docker run --rm --entrypoint "" abforge:latest sh -c "python -m pytest -q tests"
-# 分析器打分测试（宿主机有 Node 18+ 即可）
-node --test tests/analyzers.test.mjs
+# 分析器打分测试 + 界面双语字典完整性测试（宿主机有 Node 18+ 即可）
+node --test tests/analyzers.test.mjs tests/i18n.test.mjs
 ```
+
+- `tests/i18n.test.mjs` 会扫描所有前端源码里的 `t('…')` 调用和 `index.html` 的 `data-i18n` 属性，校验每个中文 key 都有英文翻译、占位符 `{0}` 序号一一对应，并验证 `t()` 的取值逻辑。
 
 改完 `static/` 想立刻在运行中的容器里看效果（仅调试用，正式发布请重新 `docker compose up -d --build`）：
 

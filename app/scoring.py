@@ -82,19 +82,32 @@ def longest_streak(session_dates):
 
 
 BADGES = [
-    {"id": "first_session", "name": "迈出第一步", "desc": "完成第一次训练", "icon": "🌱"},
-    {"id": "streak_3", "name": "三天不断", "desc": "连续打卡 3 天", "icon": "🔥"},
-    {"id": "streak_7", "name": "一周坚持", "desc": "连续打卡 7 天", "icon": "🔥"},
-    {"id": "streak_14", "name": "两周成势", "desc": "连续打卡 14 天", "icon": "⚡"},
-    {"id": "streak_21", "name": "习惯养成", "desc": "连续打卡 21 天", "icon": "🏆"},
-    {"id": "streak_30", "name": "三十天腹肌", "desc": "连续打卡 30 天", "icon": "👑"},
-    {"id": "reps_100", "name": "百次卷腹", "desc": "累计完成 100 次有效动作", "icon": "💯"},
-    {"id": "reps_500", "name": "五百次", "desc": "累计完成 500 次有效动作", "icon": "🚀"},
-    {"id": "plank_60", "name": "平板一分钟", "desc": "平板支撑单组保持 60 秒以上", "icon": "🧱"},
-    {"id": "score_90", "name": "规范大师", "desc": "单次训练平均规范分达到 90", "icon": "🎯"},
-    {"id": "week_full", "name": "全勤一周", "desc": "完整完成一整周的计划的全部训练日", "icon": "✅"},
-    {"id": "month_4", "name": "围度记录员", "desc": "累计记录 4 次体重/腰围", "icon": "📏"},
+    {"id": "first_session", "name": "迈出第一步", "name_en": "First Step", "desc": "完成第一次训练", "desc_en": "Complete your first workout", "icon": "🌱"},
+    {"id": "streak_3", "name": "三天不断", "name_en": "Three in a Row", "desc": "连续打卡 3 天", "desc_en": "Check in 3 days in a row", "icon": "🔥"},
+    {"id": "streak_7", "name": "一周坚持", "name_en": "Full Week Streak", "desc": "连续打卡 7 天", "desc_en": "Check in 7 days in a row", "icon": "🔥"},
+    {"id": "streak_14", "name": "两周成势", "name_en": "Two-Week Momentum", "desc": "连续打卡 14 天", "desc_en": "Check in 14 days in a row", "icon": "⚡"},
+    {"id": "streak_21", "name": "习惯养成", "name_en": "Habit Formed", "desc": "连续打卡 21 天", "desc_en": "Check in 21 days in a row", "icon": "🏆"},
+    {"id": "streak_30", "name": "三十天腹肌", "name_en": "30-Day Abs", "desc": "连续打卡 30 天", "desc_en": "Check in 30 days in a row", "icon": "👑"},
+    {"id": "reps_100", "name": "百次卷腹", "name_en": "Century Club", "desc": "累计完成 100 次有效动作", "desc_en": "Complete 100 scored reps in total", "icon": "💯"},
+    {"id": "reps_500", "name": "五百次", "name_en": "Five Hundred", "desc": "累计完成 500 次有效动作", "desc_en": "Complete 500 scored reps in total", "icon": "🚀"},
+    {"id": "plank_60", "name": "平板一分钟", "name_en": "Plank Minute", "desc": "平板支撑单组保持 60 秒以上", "desc_en": "Hold a single plank set for 60+ seconds", "icon": "🧱"},
+    {"id": "score_90", "name": "规范大师", "name_en": "Form Master", "desc": "单次训练平均规范分达到 90", "desc_en": "Average form score of 90 in one workout", "icon": "🎯"},
+    {"id": "week_full", "name": "全勤一周", "name_en": "Perfect Week", "desc": "完整完成一整周的计划的全部训练日", "desc_en": "Complete every training day of a full plan week", "icon": "✅"},
+    {"id": "month_4", "name": "围度记录员", "name_en": "Measure Keeper", "desc": "累计记录 4 次体重/腰围", "desc_en": "Log weight or waist 4 times", "icon": "📏"},
 ]
+
+
+def badges_for(lang="zh"):
+    """按语言输出徽章列表（不带 unlocked 字段）。"""
+    en = str(lang or "").lower().startswith("en")
+    out = []
+    for b in BADGES:
+        d = dict(b)
+        if en:
+            d["name"] = b["name_en"]
+            d["desc"] = b["desc_en"]
+        out.append(d)
+    return out
 
 
 def evaluate_badges(stats):

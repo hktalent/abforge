@@ -1,4 +1,6 @@
-// voice.js — 语音播报与提示音
+// voice.js — 语音播报与提示音（语音语言跟随界面语言）
+import { getLang } from './i18n.js';
+
 let enabled = true;
 let lastSpokeAt = 0;
 let audioCtx = null;
@@ -41,13 +43,19 @@ export function speak(text, { interrupt = false, minGapMs = 0 } = {}) {
   lastSpokeAt = now;
   try {
     if (interrupt) speechSynthesis.cancel();
+    const en = getLang() === 'en';
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'zh-CN';
+    u.lang = en ? 'en-US' : 'zh-CN';
     u.rate = 1.05;
     u.pitch = 1.0;
     u.volume = 0.95;
-    const vs = speechSynthesis.getVoices().filter(v => /zh|Chinese/i.test(v.lang));
-    if (vs.length) u.voice = vs.find(v => /Tingting|Xiaoxiao|Yunxi|Meijia/i.test(v.name)) || vs[0];
+    const all = speechSynthesis.getVoices();
+    const vs = en ? all.filter(v => /^en(-|_|$)/i.test(v.lang)) : all.filter(v => /zh|Chinese/i.test(v.lang));
+    if (vs.length) {
+      u.voice = en
+        ? (vs.find(v => /Samantha|Google US English|Alex|Daniel|Karen|Zira/i.test(v.name)) || vs[0])
+        : (vs.find(v => /Tingting|Xiaoxiao|Yunxi|Meijia/i.test(v.name)) || vs[0]);
+    }
     speechSynthesis.speak(u);
   } catch (e) { /* 忽略语音异常 */ }
 }

@@ -59,6 +59,7 @@ code { background: #0c131b; border: 1px solid var(--line); border-radius: 6px; p
   width: 34px; height: 34px; display: grid; place-items: center;
 }
 .icon-btn.off { opacity: .45; }
+#langBtn { font-size: 12px; font-weight: 800; letter-spacing: .2px; }
 
 .view { max-width: 980px; margin: 0 auto; padding: 6px 16px 24px; }
 

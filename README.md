@@ -16,6 +16,7 @@
 | 🧑‍🏫 Follow-along coach | Plan or free mix: animated stick-figure demo at the target tempo, tick sounds, spoken cues, rest countdown, summary & check-in. You can also paste your own workout video URL |
 | 📷 Camera form check | In-browser MediaPipe Pose (33 landmarks): live skeleton overlay, automatic rep / hold counting, joint-angle based form checks, **every rep scored out of 100**, instant visual + spoken correction |
 | 📊 Data | Streaks, 12-week heatmap, form-score trend, weekly volume, per-exercise leaderboard, weight / waist curves, 12 badges, history |
+| 🌐 English / 中文 | One-tap `EN / 中` switch in the top bar: UI, exercise library, form cues, voice prompts, plan, weekly reviews and badges are all bilingual; first visit follows the browser language and the choice is remembered |
 | 🗄 Single-user SQLite | Zero config; data lives in the Docker volume `abforge-data` |
 
 | Plan | Coach | Camera | Data |
@@ -61,6 +62,20 @@ ABFORGE_DB=./data/abforge.db uvicorn app.main:app --port 8788
    - Side view, phone on the floor 2–3 m away, head to feet fully visible.
    - Top-left: exercise / set and rep count (seconds for plank). Top-right: form score. Bottom-left: current joint angle. Bottom-right: form cue. Skeleton color follows the score (green ≥85 / amber ≥70 / red <70).
    - A set ends automatically and goes to rest; after the last set (or "End & summarize") you get a report with overall score, grade, per-set reps/duration/score and the top things to fix — save it to today's check-in in one tap.
+
+## Bilingual (English / 中文)
+
+- Tap `EN` / `中` in the top bar to switch instantly, no reload. On first visit the language follows the browser (`zh-*` → Chinese, anything else → English) and is stored in `localStorage`.
+- After switching, `/api/meta`, `/api/today`, `/api/plan/active`, `/api/sessions`, `/api/stats` return localized text based on the `X-Lang: en|zh` request header (or `?lang=en`): exercise names, cues and mistakes, camera penalty messages, plan titles and notes, weekly-review decisions, badge names/descriptions and error messages.
+- The database always stores the Chinese source text plus structured review fields (`code / week / done / scheduled / avg`); English review text is regenerated at response time, so history stays correct in both languages.
+- Coach voice prompts follow the UI language (`zh-CN` / `en-US`).
+- Known limitation: per-set "cues" saved inside a session keep the language they were recorded in.
+
+English screenshots:
+
+| Today | Stats |
+| --- | --- |
+| ![](./docs/screenshots/06-en-today.png) | ![](./docs/screenshots/07-en-data.png) |
 
 ## Scoring
 
@@ -116,6 +131,7 @@ abforge/
 ├── static/                 # vanilla ES module frontend (no build step)
 │   ├── index.html
 │   ├── css/app.css
+│   ├── js/i18n.js          # bilingual dictionary + t() (zh source string as key)
 │   ├── js/analyzers.js     # rep / alternating / hold analyzers + scoring (shared with Node tests)
 │   ├── js/figure.js        # stick-figure demo animation
 │   ├── js/voice.js         # speech cues (speechSynthesis) + beeps (WebAudio)
@@ -124,7 +140,8 @@ abforge/
 ├── tests/
 │   ├── test_core.py        # plan, review, scoring unit tests (pytest)
 │   ├── test_api.py         # API tests (fastapi TestClient)
-│   └── analyzers.test.mjs  # analyzer tests on synthetic landmark traces (node:test)
+│   ├── analyzers.test.mjs  # analyzer tests on synthetic landmark traces (node:test)
+│   └── i18n.test.mjs       # bilingual dictionary completeness + t() behaviour
 ├── scripts/fetch-assets.sh # downloads MediaPipe tasks-vision + pose models
 ├── Dockerfile / docker-compose.yml
 └── docs/screenshots/
@@ -152,9 +169,12 @@ Interactive docs are at `/docs` (FastAPI Swagger UI).
 ```bash
 # backend + API tests (inside the image, no host deps needed)
 docker run --rm --entrypoint "" abforge:latest sh -c "python -m pytest -q tests"
-# analyzer tests (Node 18+ on the host)
-node --test tests/analyzers.test.mjs
+# analyzer tests + bilingual dictionary checks (Node 18+ on the host)
+node --test tests/analyzers.test.mjs tests/i18n.test.mjs
 ```
+
+- `tests/i18n.test.mjs` scans every `t('…')` call in the frontend sources and every `data-i18n` attribute in `index.html`, then asserts that each Chinese key has an English translation and that `{0}` placeholders match one-to-one.
+- `pytest` covers both languages: Chinese output stays unchanged, English output is checked for `/api/meta`, plan generation, save/check-in, sessions, stats, badges and error messages, plus unit tests for schedule/review localization.
 
 Hot-patch `static/` into a running container while developing (debug only; rebuild for release):
 
