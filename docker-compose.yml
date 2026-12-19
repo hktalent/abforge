@@ -16,3 +16,11 @@ services:
 
 volumes:
   abforge-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        # 显式指定网段：默认分配曾落到 192.168.0.0/20，与家庭/办公局域网重叠，
+        # 会导致所有容器（含 remote-connect-manager）无法访问 192.168.0.x
+        - subnet: 172.40.0.0/16
